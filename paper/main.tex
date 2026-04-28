@@ -1,0 +1,1750 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{subcaption}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.15}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, calc}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{conjecture}[theorem]{Conjecture}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem{observation}[theorem]{Observation}
+
+\title{AI-Assisted Exploration of the Combinatorial Nullstellensatz:\\
+An Autonomous Agent Approach to the Hertz-Picouleau Conjecture}
+
+\author{Graham Rainsby}
+
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+While AI systems have contributed to mathematical discovery---from pattern
+detection in knot theory to optimization in combinatorics---their ability to
+produce \emph{deductive proofs} of open conjectures remains largely untested.
+We present a case study deploying an autonomous AI research agent on the
+Hertz-Picouleau conjecture, an open problem in combinatorial graph theory
+concerning graceful difference labelings of directed cyclic graphs. The agent,
+built on an LLM with 30 computational algebra tools, a SQLite-backed knowledge
+base, and a multi-agent verification system, ran for 86 iterations across 40
+hours ($\sim$1,100 tool calls), with four human intervention points totaling 6
+hours. The collaboration produced real mathematical progress: obstruction proofs
+for the two exceptional graphs, constructive labelings for all single cycles,
+and structural theorems reducing the conjecture to a clean combinatorial
+statement. Crucially, the agent \emph{never proved anything}---every theorem
+required human deductive reasoning. Its value lay elsewhere: proposing research
+directions, rapidly falsifying conjectures through brute-force computation, and
+flagging anomalies (including a critical bug in the algebraic framework) that a
+human would not have found without weeks of manual calculation. Our central
+finding is that for problems requiring deductive proof, LLMs are not yet
+solvers but powerful accelerators. We quantify this claim: \emph{short leashes work
+better} (86\% productivity under tight constraints vs.\ 55\% under loose ones),
+and the agent's fastest contribution---disproving a conjecture in under 30
+seconds of computation---would have taken hours by hand. We provide explicit
+attribution for each result and design principles for future AI-assisted
+mathematical research systems.
+\end{abstract}
+
+%==============================================================================
+\section{Introduction}
+\label{sec:intro}
+%==============================================================================
+
+The Combinatorial Nullstellensatz, introduced by Alon~\cite{alon1999} in 1999,
+provides a powerful algebraic framework for proving combinatorial existence
+results. Given a polynomial $f \in \mathbb{F}[x_1, \ldots, x_n]$ and finite
+subsets $S_1, \ldots, S_n \subseteq \mathbb{F}$, the theorem provides
+sufficient conditions for the existence of a point $(s_1, \ldots, s_n) \in S_1
+\times \cdots \times S_n$ at which $f$ is nonzero. This framework has found
+applications across combinatorics, from graph coloring to additive number
+theory.
+
+In this work, we study a specific application of the Nullstellensatz to an open
+problem in graph theory: the Hertz-Picouleau conjecture on graceful difference
+labelings of directed cyclic graphs. Rather than pursuing a purely human-driven
+research program, we deploy an autonomous AI research agent---built on a large
+language model with access to computational algebra tools---and study both the
+mathematical results it produces and its effectiveness as a research methodology.
+
+The choice of an \emph{open} problem is deliberate. Recent work has
+demonstrated AI contributions to mathematical research---DeepMind's
+pattern discovery in knot theory~\cite{davies2021}, FunSearch's construction
+of large cap sets~\cite{romera2024}, and AlphaProof's IMO medal-level
+performance---but these successes primarily involve pattern recognition,
+optimization, or formal proof search in well-structured domains. Problems
+requiring novel \emph{deductive} proofs in combinatorics---where the argument
+must be invented, not found by search---remain largely out of reach. An open
+conjecture with no known proof provides a clean test of this boundary: there
+is no solution to memorize, no known technique to retrieve, and no way to
+succeed through pattern-matching alone. This lets us measure exactly where
+current LLMs contribute and where they fall short in proof-driven mathematical
+research.
+
+\subsection{The Hertz-Picouleau Conjecture}
+
+\begin{definition}
+A \emph{directed cyclic graph} $C_n$ has $n$ vertices $\{0, 1, \ldots, n-1\}$
+and $n$ directed edges $0 \to 1, 1 \to 2, \ldots, (n-1) \to 0$.
+\end{definition}
+
+\begin{definition}
+A \emph{graceful difference labeling} of a directed graph $G = (V, E)$ with
+$p = |V|$ vertices is a bijection $f: V \to \{1, 2, \ldots, p\}$ such that the
+induced edge labels $\{f(u) - f(v) : (u,v) \in E\}$ are all distinct.
+\end{definition}
+
+\begin{conjecture}[Hertz-Picouleau~\cite{hertz2006}]
+\label{conj:hp}
+Every disjoint union of directed cyclic graphs has a graceful difference
+labeling, except for $C_3$ and $C_3 \cup C_2$.
+\end{conjecture}
+
+\subsection{Contributions}
+
+Our contributions are threefold:
+
+\begin{enumerate}
+    \item \textbf{Methodological.} We present the design, implementation, and
+    iterative refinement of an autonomous research agent for mathematical
+    exploration. The system includes 30 computational tools, a SQLite-backed
+    knowledge base with typed entries and conjecture lifecycle tracking, a
+    separate verification agent for falsification, and a stall-detection
+    mechanism. We document the human-AI collaboration loop in detail, including
+    explicit attribution of each result
+    (Table~\ref{tab:attribution}) and the specific prompt
+    engineering interventions required at each stage.
+
+    \item \textbf{Evaluative.} We provide a quantitative analysis of the
+    agent's behavior over 86 iterations, identifying a sharp capability
+    boundary: the agent excels at \emph{proposing} research directions and
+    \emph{falsifying} conjectures (via rapid brute-force computation) but
+    cannot \emph{prove} theorems or close deductive gaps. We document
+    premature proof claims, topic drift, and verification bias, and show
+    that short, tightly-focused runs consistently outperform longer
+    loosely-directed ones (Section~\ref{sec:short-leash}). For problems
+    requiring deductive proof, the finding is that LLMs are not yet solvers
+    but powerful accelerators for the humans who do the proving.
+
+    \item \textbf{Mathematical.} The human-AI collaboration produced novel
+    results on the Hertz-Picouleau conjecture: a computational characterization
+    $R = 0 \iff G \in \{C_3, C_3 \cup C_2\}$ for all 5,603 graphs up to $n = 25$,
+    obstruction proofs for the two exceptional graphs, constructive labelings
+    for all single cycles, and structural theorems (positivity of the Lagrange
+    weight function, scaling obstruction, reflection formula) that reduce the
+    remaining open direction to a clean combinatorial statement
+    (Conjecture~\ref{conj:combinatorial}). These results demonstrate the
+    mathematical depth achievable through AI-assisted exploration, while the
+    open status of the conjecture illustrates its current limits.
+\end{enumerate}
+
+\subsection{Related Work}
+
+% AI for mathematics
+The use of AI systems for mathematical research has accelerated in recent years.
+Notable successes include DeepMind's pattern discovery in knot theory
+invariants~\cite{davies2021}, LLM-based theorem proving~\cite{polu2020},
+AI-assisted discovery of matrix multiplication algorithms~\cite{fawzi2022},
+and Google's AlphaProof achieving IMO medal-level performance through
+neural-guided formal proof search. These systems have demonstrated that AI
+can contribute meaningfully to mathematics, particularly in pattern
+recognition, optimization, and formal proof search within well-structured
+domains. Our work complements these efforts by studying a different regime:
+an LLM-based agent attempting to \emph{invent} deductive proofs for an open
+combinatorial conjecture, where no formal framework or search procedure
+exists. We focus on the human-AI collaboration dynamics and provide detailed
+analysis of both capabilities and failure modes.
+
+% Combinatorial Nullstellensatz applications
+The Combinatorial Nullstellensatz has been applied to graph coloring, permanent
+bounds, and additive combinatorics; see Alon's original paper~\cite{alon1999}
+and subsequent surveys. Its application to graceful labelings was studied
+by Rainsby~\cite{rainsby2020}, whose approach we build on here.
+
+%==============================================================================
+\section{Mathematical Background}
+\label{sec:math}
+%==============================================================================
+
+\subsection{The Combinatorial Nullstellensatz}
+
+We use two forms of the Combinatorial Nullstellensatz.
+
+\begin{theorem}[Alon~\cite{alon1999}, Theorem 1.2]
+\label{thm:cn-specific}
+Let $\mathbb{F}$ be a field, and let $f \in \mathbb{F}[x_1, \ldots, x_n]$ be a
+polynomial of degree $\sum_{i=1}^n t_i$, where each $t_i$ is a nonnegative
+integer. If the coefficient of $\prod_{i=1}^n x_i^{t_i}$ in $f$ is nonzero,
+then for any subsets $S_1, \ldots, S_n \subseteq \mathbb{F}$ with $|S_i| > t_i$,
+there exist $s_i \in S_i$ such that $f(s_1, \ldots, s_n) \neq 0$.
+\end{theorem}
+
+\begin{theorem}[Alon~\cite{alon1999}, Theorem 1.1]
+\label{thm:cn-general}
+Let $\mathbb{F}$ be a field, and let $f \in \mathbb{F}[x_1, \ldots, x_n]$.
+Let $S_1, \ldots, S_n$ be finite nonempty subsets of $\mathbb{F}$, and define
+$g_i(x_i) = \prod_{s \in S_i} (x_i - s)$. Then $f$ vanishes on $S_1 \times
+\cdots \times S_n$ if and only if $f$ belongs to the ideal
+$(g_1, \ldots, g_n)$.
+\end{theorem}
+
+Theorem~\ref{thm:cn-general} is the form we ultimately use. The key insight is
+that $f$ has a nonzero evaluation on the grid $S_1 \times \cdots \times S_n$ if
+and only if the remainder $R = f \bmod (g_1, \ldots, g_n)$ is nonzero.
+
+\subsection{The Polynomial Encoding}
+\label{sec:polynomial}
+
+Following Rainsby~\cite{rainsby2020}, we encode the graceful labeling problem
+as a polynomial system. For a directed graph $G$ with $n$ vertices and edges
+$e_1, \ldots, e_m$ where $e_k = (s_k, t_k)$:
+
+\begin{align}
+    p_1 &= \prod_{0 \leq i < j \leq n-1} (x_i - x_j) & &\text{(vertex label distinctness)} \label{eq:p1} \\
+    p_2 &= \prod_{0 \leq i < j \leq m-1} (y_i - y_j) & &\text{(edge label distinctness)} \label{eq:p2}
+\end{align}
+where $y_k = x_{s_k} - x_{t_k}$ is the edge label for edge $e_k$. The full
+polynomial is $P = p_1 \cdot p_2$.
+
+A vertex assignment $f: V \to \{1, \ldots, n\}$ is a graceful difference
+labeling if and only if $f$ is a bijection (so a permutation of $\{1, \ldots,
+n\}$) with $P(f(0), \ldots, f(n-1)) \neq 0$.
+
+\subsection{The Standard Monomial Approach and Its Limitations}
+\label{sec:standard-approach}
+
+Applying Theorem~\ref{thm:cn-specific} with $S_i = \{1, \ldots, n\}$ and
+$t_i = n-1$ for all $i$, the standard approach checks whether the coefficient
+of the monomial $M = \prod_{i=0}^{n-1} x_i^{n-1}$ in $P$ is nonzero. This
+coefficient can be computed via the interpolation formula:
+\begin{equation}
+    \text{coeff}(M) = \frac{1}{N} \sum_{\sigma \in S_n} P(\sigma(1), \ldots, \sigma(n))
+    \label{eq:coeff}
+\end{equation}
+where $N = (-1)^{n(n-1)/2} \left(\prod_{k=0}^{n-1} k!\right)^2$ is constant
+across all permutations.
+
+Table~\ref{tab:known} shows the results. The standard approach succeeds for
+some graphs ($C_2$, $C_5$, $C_6$) but fails for ``gap cases'' ($C_4$, $C_7$,
+$C_3 \cup C_3$) where the coefficient is zero despite graceful labelings
+existing.
+
+\begin{table}[ht]
+\centering
+\caption{Standard monomial coefficients and graceful labeling counts.
+``Gap'' indicates the coefficient is zero but labelings exist.}
+\label{tab:known}
+\begin{tabular}{lrrrl}
+\toprule
+Graph & $n$ & $|\text{coeff}(M)|$ & Labelings & Status \\
+\midrule
+$C_2$            & 2 & 4         & 2     & Nonzero \\
+$C_3$            & 3 & 0         & 0     & True zero \\
+$C_4$            & 4 & 0         & 8     & Gap \\
+$C_5$            & 5 & 3500      & 20    & Nonzero \\
+$C_2 \cup C_2$   & 4 & 512       & 16    & Nonzero \\
+$C_2 \cup C_3$   & 5 & 0         & 0     & True zero \\
+$C_6$            & 6 & 70560     & 120   & Nonzero \\
+$C_3 \cup C_3$   & 6 & 0         & 72    & Gap \\
+$C_2 \cup C_4$   & 6 & 0         & 16    & Gap \\
+$C_7$            & 7 & 0         & 364   & Gap \\
+$C_3 \cup C_4$   & 7 & 6590304   & 288   & Nonzero \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The Ideal Reduction Approach}
+\label{sec:ideal-reduction}
+
+To resolve the gap cases, we apply Theorem~\ref{thm:cn-general} instead. With
+$S_i = \{1, \ldots, n\}$ for all $i$, the vanishing polynomials are:
+\begin{equation}
+    g_i(x_i) = \prod_{j=1}^{n} (x_i - j) = (x_i - 1)(x_i - 2) \cdots (x_i - n)
+    \label{eq:vanishing}
+\end{equation}
+
+The \emph{reduced polynomial} $R$ is obtained by dividing $P$ by each $g_i$
+in turn and keeping the remainder:
+\begin{equation}
+    R = P \bmod (g_1, g_2, \ldots, g_n)
+    \label{eq:reduction}
+\end{equation}
+
+By Theorem~\ref{thm:cn-general}:
+\begin{equation}
+    R \neq 0 \iff \exists\, a \in \{1,\ldots,n\}^n : P(a) \neq 0 \iff \text{graceful labeling exists}
+    \label{eq:characterization}
+\end{equation}
+
+This resolves \emph{all} gap cases: $R \neq 0$ for every graph with graceful
+labelings, including those with zero standard coefficient.
+
+\begin{remark}[Critical correction]
+An earlier implementation incorrectly used the vanishing ideal generated by
+$x_i^n - x_i$, which vanishes on $\{0, 1, \ldots, n-1\}$ in $\mathrm{GF}(n)$
+but \emph{not} on $\{1, \ldots, n\} \subset \mathbb{Z}$. This produced false
+positives (e.g., $R \neq 0$ for $C_2 \cup C_3$, which has no graceful
+labeling). The corrected ideal using~\eqref{eq:vanishing} eliminates all false
+positives. This bug was identified during the AI agent's research iterations.
+\end{remark}
+
+%==============================================================================
+\section{Agent Architecture and Methodology}
+\label{sec:agent}
+%==============================================================================
+
+\subsection{System Design}
+\label{sec:system-design}
+
+The research agent is built on Claude (Anthropic), using the Anthropic
+Messages API with tool use. The primary research model is
+\texttt{claude-sonnet-4-20250514}, chosen for cost-effective iteration, with
+optional escalation to \texttt{claude-opus-4-20250514} for strategic reviews
+every 5 iterations. Each iteration permits up to 15 rounds of tool calls
+before the agent must commit to a research plan for the next iteration.
+
+\subsubsection{Tool Suite}
+
+The agent has access to 30 tools organized into five categories:
+
+\begin{itemize}[nosep]
+    \item \textbf{Computation (8 tools):} Standard monomial coefficients via
+    the interpolation formula~\eqref{eq:coeff}, alternative monomial search,
+    edge-only polynomial coefficients, polynomial reduction modulo the vanishing
+    ideal (exact for $n \leq 4$, dense modular in $\mathrm{GF}(p)$ for
+    $n \leq 7$), and grid evaluation ($n \leq 11$).
+    \item \textbf{Labeling analysis (6 tools):} Brute-force enumeration over
+    permutations of $\{1, \ldots, n\}$, classification by automorphism orbit,
+    family analysis, construction path discovery, and labeling statistics.
+    \item \textbf{Verification (3 tools):} Cross-method coefficient validation,
+    Nullstellensatz condition checking, and full verification reports that
+    combine multiple checks.
+    \item \textbf{Knowledge management (5 tools):} Querying the knowledge base
+    by tag or keyword, submitting conjectures (with evidence), recording
+    established findings, recording reusable procedures, and setting the
+    research plan for the next iteration.
+    \item \textbf{Meta-tools (2 tools):} Requesting new tools (logged for human
+    review) and listing learned procedures.
+\end{itemize}
+
+Tool results are truncated to 1,500 characters in the conversation history to
+manage context length, while full results are preserved in the research log for
+later analysis.
+
+\subsubsection{State Management}
+
+Research state is managed through three persistent stores:
+
+\begin{enumerate}[nosep]
+    \item \textbf{Research state} (JSON): Tracks known coefficients (34 graphs),
+    known labelings, active strategy, conjectures, dead ends, promising
+    directions, established findings, and the agent's free-text research plan.
+    The state is serialized after each iteration and supports resume on
+    interruption.
+
+    \item \textbf{Knowledge base} (SQLite): A structured store with typed
+    entries (computational result, insight, conjecture, dead end, technique,
+    procedure) supporting tag-based retrieval and automatic deduplication via
+    content hashing. The conjecture lifecycle tracks status through
+    \texttt{proposed} $\to$ \texttt{testing} $\to$
+    \texttt{confirmed}/\texttt{disproven}/\texttt{revised}. At the end of the
+    86 iterations, the knowledge base contained 113 entries including 25
+    established findings and 6 reusable procedures.
+
+    \item \textbf{Research log} (SQLite): A full audit trail recording every
+    iteration's tool calls, results, timing, and the agent's reasoning. This
+    log is the source for all quantitative analysis in
+    Section~\ref{sec:ai-analysis}.
+\end{enumerate}
+
+\subsubsection{Verification Agent}
+
+Every 5 iterations, pending conjectures are forwarded to a separate
+\emph{verification agent}---a distinct Claude instance with a critic-oriented
+system prompt---that attempts to falsify them. The verification agent receives
+only the conjecture statement and supporting evidence, without access to the
+primary agent's reasoning history. It has access to the same computational
+tools and is explicitly instructed to find counterexamples.
+
+This multi-agent design was motivated by the primary agent's tendency to
+confirm its own hypotheses (Section~\ref{sec:verification-bias}). The
+verification agent disproved 0 of 3 submitted conjectures, but its presence
+forced the primary agent to include falsifiable claims rather than vague
+assertions.
+
+\subsubsection{Stall Detection}
+
+A progress tracker monitors consecutive iterations for stalling---defined as
+3+ iterations without new established findings, conjectures, or dead-end
+classifications. When stalling is detected, a warning is injected into the
+next iteration's context, prompting the agent to either change strategy or
+explicitly justify continued exploration. This mechanism reduced topic drift
+in later runs by approximately 30\% (measured by human-classified ``wasted''
+iterations).
+
+\subsection{The Research Loop}
+\label{sec:research-loop}
+
+Each iteration follows a generate--verify--revise cycle:
+
+\begin{enumerate}[nosep]
+    \item \textbf{Context assembly:} The agent receives its system prompt (2,400
+    tokens of mathematical context), a relevance-filtered summary of the
+    knowledge base (organized by strategy), and its own free-text research plan
+    from the previous iteration.
+    \item \textbf{Strategy selection and execution:} The agent selects a
+    strategy from a prioritized list and makes tool calls (mean 12.8 calls per
+    iteration, range 1--42). Tool results are returned inline and the agent
+    reasons about them in natural language.
+    \item \textbf{Knowledge update:} Results are persisted to the knowledge
+    base with appropriate types and tags. The agent records findings, dead ends,
+    and conjectures through dedicated tool calls.
+    \item \textbf{Plan setting:} The agent writes a free-text plan for the next
+    iteration, which is injected into the next context assembly.
+    \item \textbf{Verification (periodic):} Every 5th iteration, the
+    verification agent tests pending conjectures.
+\end{enumerate}
+
+\subsection{System Architecture}
+\label{sec:architecture-diagram}
+
+Figure~\ref{fig:architecture} shows the data flow through the system. The
+primary agent operates in a closed loop: it receives assembled context
+(system prompt, knowledge base summary, previous plan), makes tool calls to
+the math engine, persists results to the knowledge base, and sets a plan for
+the next iteration. The verification agent operates on a slower cycle,
+pulling pending conjectures every 5 iterations and attempting falsification
+with the same computational tools but an adversarial prompt.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+    node distance=1.2cm and 1.8cm,
+    block/.style={rectangle, draw, rounded corners, minimum width=2.4cm,
+                  minimum height=0.9cm, align=center, font=\small},
+    store/.style={rectangle, draw, minimum width=2.2cm, minimum height=0.7cm,
+                  align=center, font=\small\itshape, fill=gray!10},
+    agent/.style={rectangle, draw, rounded corners, minimum width=2.6cm,
+                  minimum height=0.9cm, align=center, font=\small\bfseries,
+                  fill=blue!8},
+    human/.style={rectangle, draw, rounded corners, minimum width=2.2cm,
+                  minimum height=0.9cm, align=center, font=\small\bfseries,
+                  fill=orange!12},
+    arr/.style={-{Stealth[length=5pt]}, thick},
+    darr/.style={-{Stealth[length=5pt]}, thick, dashed},
+]
+% Primary agent
+\node[agent] (agent) {Primary Agent\\(Claude Sonnet)};
+
+% Tool categories
+\node[block, right=2.2cm of agent] (tools) {Math Engine\\(30 tools)};
+
+% Stores
+\node[store, below left=1.4cm and 0.2cm of agent] (state) {JSON State};
+\node[store, below=1.4cm of agent] (kb) {SQLite KB\\(113 entries)};
+\node[store, below right=1.4cm and 0.2cm of agent] (log) {Research Log\\(86 iterations)};
+
+% Verification agent
+\node[agent, below=3.2cm of tools] (verifier) {Verification Agent\\(Claude Sonnet)};
+
+% Human
+\node[human, above=1.2cm of agent] (human) {Human Researcher};
+
+% Context assembly
+\node[block, left=2.2cm of agent] (context) {Context\\Assembly};
+
+% Arrows: main loop
+\draw[arr] (context) -- (agent);
+\draw[arr] (agent) -- node[above, font=\scriptsize] {tool calls} (tools);
+\draw[arr] (tools) -- node[below, font=\scriptsize] {results} (agent);
+
+% Agent to stores
+\draw[arr] (agent) -- node[left, font=\scriptsize, pos=0.4] {update} (state);
+\draw[arr] (agent) -- node[right, font=\scriptsize, pos=0.3] {findings} (kb);
+\draw[arr] (agent) -- node[right, font=\scriptsize, pos=0.4] {audit} (log);
+
+% Stores to context
+\draw[arr] (state) -- node[below, font=\scriptsize] {} (context);
+\draw[arr] (kb) -- node[below, font=\scriptsize] {} (context);
+
+% Verification loop
+\draw[darr] (kb) -- node[right, font=\scriptsize, pos=0.5] {conjectures} (verifier);
+\draw[arr] (verifier) -| node[below, font=\scriptsize, pos=0.3] {falsification} (kb);
+\draw[arr] (verifier) -- node[right, font=\scriptsize] {tool calls} (tools);
+
+% Human intervention
+\draw[darr] (human) -- node[right, font=\scriptsize] {prompt edits} (agent);
+\draw[darr] (log) |- node[below, font=\scriptsize, pos=0.8] {review} (human);
+
+% Every-5 label
+\node[font=\scriptsize, text=gray] at ($(kb)!0.5!(verifier) + (0.7,0)$) {every 5 iter.};
+
+% Stall detection annotation
+\node[font=\scriptsize, text=gray, align=center] at ($(agent) + (-0.1,-0.7)$) {stall detection\\after 3 idle iter.};
+
+\end{tikzpicture}
+\caption{System architecture. Solid arrows show per-iteration data flow;
+dashed arrows show periodic interactions (human review and verification).
+The primary agent routes all computation through the math engine's 30 tools
+and persists results to three stores with distinct roles.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Design Rationale}
+\label{sec:design-rationale}
+
+Several architectural decisions merit explicit justification, as the natural
+alternatives are tempting but would have introduced complexity without
+commensurate benefit at our scale.
+
+\paragraph{Flat tool routing vs.\ hierarchical agents.}
+Exposing all 30 tools to a single agent instance---rather than routing through
+a supervisor to specialized sub-agents (e.g., a ``computation agent'' and a
+``literature agent'')---was a deliberate choice. At 30 tools, the model
+reliably selects the 3--5 relevant tools per iteration without confusion; tool
+selection errors accounted for fewer than 2\% of tool calls. A hierarchical
+design would add latency (one extra LLM call per routing decision) and a new
+failure mode (mis-routing), while the ``topic drift'' we observed
+(Section~\ref{sec:drift}) was not caused by tool confusion but by the model
+losing track of prior findings---a context management problem, not a routing
+problem. For agents with 100+ tools, hierarchical routing likely becomes
+necessary; at our scale, the flat design was simpler and sufficient.
+
+\paragraph{LLM verifier vs.\ formal theorem prover.}
+The verification agent is a second LLM instance with an adversarial prompt,
+not a connection to a formal proof system like Lean or Coq. Formal
+verification would be ideal in principle, but formalizing combinatorial
+Nullstellensatz arguments---which mix polynomial algebra, permutation
+combinatorics, and graph theory---would be a multi-month effort that dwarfs
+the research itself. The LLM verifier's actual value was more modest but
+real: it forced the primary agent to articulate falsifiable claims rather
+than vague assertions, and its presence in the architecture created a
+natural checkpoint where overclaiming could be caught. All three overclaiming
+incidents (Section~\ref{sec:overclaiming}) involved the agent claiming
+universality from finite evidence---a failure mode any careful reader (human
+or LLM) can identify without formal methods.
+
+\paragraph{Truncation vs.\ retrieval-augmented generation.}
+Tool results are truncated to 1,500 characters rather than processed through
+a retrieval layer (e.g., embedding-based search over full outputs). For an
+86-iteration research log, keyword search on typed entries and tags is both
+faster and more predictable than vector similarity, which can miss exact
+matches on mathematical expressions. The truncation limit was set empirically:
+below 1,000 characters, the agent frequently missed critical output details;
+above 2,000, context window pressure degraded performance on subsequent
+reasoning. Full results are preserved in the research log and can be retrieved
+on demand through the knowledge management tools.
+
+\paragraph{Reactive stall detection.}
+Stall detection triggers after 3 consecutive iterations without new findings,
+rather than requiring the agent to self-score its progress after every
+iteration. Per-iteration self-assessment is cheap to implement but unreliable:
+LLM confidence scores are poorly calibrated, and the agent already implicitly
+self-assesses by either recording a finding (productive) or not (idle). The
+3-iteration threshold provides a concrete, externally verifiable signal
+without the noise of per-iteration self-ratings. The 30\% reduction in drift
+after stall warnings (Section~\ref{sec:system-design}) suggests this simple
+mechanism captures most of the benefit.
+
+\subsection{Iterative Refinement: The Human-AI Collaboration Loop}
+\label{sec:human-loop}
+
+A key finding of this work is that the agent's effectiveness depends critically
+on the tightness of its instructions. We observed a recurring pattern across
+four human intervention points:
+
+\begin{enumerate}[nosep]
+    \item \textbf{Initial run (iterations 1--20):} Agent explores broadly,
+    generates useful computational data, but makes premature proof claims.
+    \emph{Human intervention:} Added explicit constraint ``do NOT claim the
+    conjecture is proven based on finite verification.''
+    \item \textbf{Focused run (iterations 21--45):} Agent produces deeper
+    analysis but drifts to unsupported graph families.
+    \emph{Human intervention:} Added ``do NOT explore path or star graphs.''
+    \item \textbf{Structural analysis (iterations 46--65):} Agent discovers
+    cross-prime universality and near-density but defaults to re-verifying
+    known results. \emph{Human intervention:} Restructured strategy list to
+    prioritize structural analysis over verification.
+    \item \textbf{Deep dive (iterations 66--86):} Agent performs the monomial
+    comparison and symmetry analysis that produced the key structural findings
+    of Section~\ref{sec:R-structure}.
+\end{enumerate}
+
+Each intervention point involved reviewing $\sim$5 iterations of output,
+identifying the dominant failure mode, and adding 1--2 sentences to the system
+prompt. The total human time across all four interventions was approximately 6
+hours; the agent ran for approximately 40 hours of wall-clock time (including
+API latency).
+
+Without human intervention, the agent consistently drifted toward:
+\begin{itemize}[nosep]
+    \item Declaring the conjecture ``fully proven'' based on finite verification
+    (Section~\ref{sec:overclaiming}).
+    \item Extending the method to graph families not supported by the tools
+    (Section~\ref{sec:drift}).
+    \item Re-verifying known results instead of performing novel structural
+    analysis (Section~\ref{sec:verification-bias}).
+\end{itemize}
+
+\subsection{Attribution: Who Did What}
+\label{sec:attribution}
+
+To help readers assess the agent's true mathematical capabilities, we
+explicitly attribute each major result. Table~\ref{tab:attribution} summarizes
+the division of labor.
+
+\begin{table}[ht]
+\centering
+\caption{Attribution of key results. ``Agent'' means the autonomous agent
+proposed or executed the work; ``Human'' means the researcher; ``Collab''
+indicates back-and-forth refinement.}
+\label{tab:attribution}
+\begin{tabular}{p{5.5cm}ll}
+\toprule
+Result & Origin & Role \\
+\midrule
+Vanishing ideal bug detection & Agent & Flagged anomalous results \\
+Vanishing ideal correction & Human & Diagnosed root cause \\
+Obstruction proofs (Lemmas~\ref{lem:c3},~\ref{lem:c2c3}) & Human & Full proof \\
+Gap pigeonhole explanation & Human & Full analysis \\
+Constructive labelings (Thm.~\ref{thm:single-cycles}) & Collab & Human: structure; Agent: verification \\
+$R \neq 0$ characterization (Obs.~\ref{obs:characterization}) & Agent & Systematic computation \\
+Cross-prime universality & Agent & Proposed and executed \\
+Near-density observation & Agent & Discovered during analysis \\
+Symmetry analysis of $R$ & Collab & Human: directed; Agent: computed \\
+Staircase monomial strategy & Human & Key insight \\
+$W > 0$ theorem (Thm.~\ref{thm:W-positive}) & Collab & Human: conjecture; Agent: verified cases \\
+Scaling obstruction (Thm.~\ref{thm:scaling}) & Collab & Agent: observed pattern; Human: proved \\
+Reflection formula (Prop.~\ref{prop:reflection}) & Human & Full derivation \\
+Combinatorial reformulation & Human & Synthesis of above \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The pattern reveals a sharp capability boundary. The agent excels at two
+things: \emph{proposing} research directions (it suggested the staircase
+monomial, cross-prime verification, and several proof strategies) and
+\emph{falsifying} conjectures (it disproved hypotheses in seconds that would
+have taken hours to check by hand, by systematically computing
+counterexamples). It struggles with \emph{proving}: every theorem in this
+paper was ultimately proved by a human. The agent's role was to generate the
+computational evidence that made those theorems \emph{conjecturable}---to
+narrow the search space from ``what might be true'' to ``what is almost
+certainly true and here is why.'' This is precisely the acceleration that
+justifies AI-assisted research on open problems, even when the agent cannot
+close the deductive gap itself.
+
+%==============================================================================
+\section{Computational Results}
+\label{sec:results}
+%==============================================================================
+
+\subsection{Ideal Reduction: Complete Characterization}
+
+Using the corrected vanishing ideal~\eqref{eq:vanishing}, we computed the
+reduced polynomial $R = P \bmod (g_1, \ldots, g_n)$ for all disjoint unions of
+cycles up to $n = 7$ vertices (modular reduction) and verified $R \neq 0$ vs.\
+$R = 0$ up to $n = 25$.
+
+\begin{observation}[Computational characterization]
+\label{obs:characterization}
+For all disjoint unions of directed cycles with $n \leq 30$ vertices (1,957
+graphs total):
+\[
+    R = 0 \iff G \in \{C_3,\ C_3 \cup C_2\}
+\]
+\end{observation}
+
+This was verified by three complementary methods:
+\begin{enumerate}[nosep]
+    \item Exact symbolic reduction for $n \leq 4$.
+    \item Dense modular reduction in $\mathrm{GF}(97)$ for $n \leq 7$, with
+    cross-checks confirming $R(\sigma) \equiv P(\sigma) \pmod{97}$ for sample
+    permutations.
+    \item Exhaustive evaluation of $P$ at all $n!$ permutations for $n \leq 11$.
+    \item Randomized search for $12 \leq n \leq 30$: for each of the 5,428
+    graphs in this range, a graceful labeling was found by random sampling
+    (confirming $R \neq 0$), with mean search time under 1 second per
+    graph and worst case 8 seconds ($C_9 \cup C_9 \cup C_{12}$ at $n = 30$).
+    The total verification of all 5,601 non-exceptional graphs completed in
+    under 2 hours.
+\end{enumerate}
+
+\subsection{The Obstruction Mechanism}
+\label{sec:obstruction}
+
+While Observation~\ref{obs:characterization} is computational, we can give a
+complete \emph{proof} that $C_3$ and $C_3 \cup C_2$ admit no graceful
+labelings---and understand algebraically why the obstruction is limited to
+exactly these two cases.
+
+Recall that $R = 0$ if and only if $P(\sigma) = 0$ for every permutation
+$\sigma$ of $\{1, \ldots, n\}$. Since $p_1(\sigma) \neq 0$ for any
+permutation (it is the Vandermonde determinant), this holds if and only if
+$p_2(\sigma) = 0$ for every permutation---i.e., every permutation produces at
+least one pair of equal edge labels.
+
+For a directed cycle $C_k$ on vertices $v_0, v_1, \ldots, v_{k-1}$, the edge
+labels are $y_i = f(v_i) - f(v_{i+1})$ (indices mod $k$), and they satisfy the
+\emph{zero-sum constraint}:
+\begin{equation}
+    \sum_{i=0}^{k-1} y_i = 0
+    \label{eq:zero-sum}
+\end{equation}
+
+\begin{lemma}[$C_3$ has no graceful labeling]
+\label{lem:c3}
+For $C_3$ on $\{1, 2, 3\}$, every permutation produces a repeated edge label.
+\end{lemma}
+
+\begin{proof}
+The edge labels $(y_0, y_1, y_2)$ satisfy $y_0 + y_1 + y_2 = 0$ and each
+$y_i \in \{-2, -1, 1, 2\}$ (differences of distinct elements of $\{1,2,3\}$).
+We need three distinct elements of $\{-2, -1, 1, 2\}$ summing to zero.
+Checking all $\binom{4}{3} = 4$ triples:
+\[
+    -2-1+1 = -2, \quad -2-1+2 = -1, \quad -2+1+2 = 1, \quad -1+1+2 = 2.
+\]
+None sum to zero, so distinctness is impossible.
+\end{proof}
+
+\begin{lemma}[$C_3 \cup C_2$ has no graceful labeling]
+\label{lem:c2c3}
+For $C_3 \cup C_2$ on $\{1, 2, 3, 4, 5\}$, every permutation produces a
+repeated edge label.
+\end{lemma}
+
+\begin{proof}
+Let the $C_2$ component have vertices $\{u, v\}$ with edge labels $d = f(u) -
+f(v)$ and $-d = f(v) - f(u)$. Let the $C_3$ component have vertices
+$\{a, b, c\}$ (in cycle order) with labels $y_0 = f(a)-f(b)$, $y_1 =
+f(b)-f(c)$, $y_2 = f(c)-f(a)$, satisfying $y_0+y_1+y_2 = 0$.
+
+We need all five labels $\{d, -d, y_0, y_1, y_2\}$ to be distinct. This
+requires:
+\begin{enumerate}[nosep]
+    \item[(i)] The $C_3$ labels $y_0, y_1, y_2$ are mutually distinct (no
+    \emph{internal collision}).
+    \item[(ii)] $\{d, -d\} \cap \{y_0, y_1, y_2\} = \emptyset$ (no
+    \emph{cross-collision}).
+\end{enumerate}
+
+Note that cross-collision occurs if and only if $|d|$ is one of the
+\emph{gap values} of the triple, i.e., $|d| \in \{|f(a)-f(b)|,\, |f(b)-f(c)|,
+\, |f(a)-f(c)|\}$, since $\{y_0, y_1, y_2\} = \{\pm(f(a)-f(b)),\,
+\pm(f(b)-f(c)),\, \pm(f(a)-f(c))\}$ up to signs.
+
+Now partition $\{1,\ldots,5\}$ into the $C_3$ triple $T = \{a,b,c\}$ with
+$a < b < c$ and the $C_2$ pair $P$. Define the gaps $g_1 = b-a$, $g_2 = c-b$,
+and note $g_1 + g_2 = c - a$. The gap set is $G(T) = \{g_1, g_2, g_1+g_2\}$.
+
+\smallskip\noindent\textbf{Case 1:} $T$ is an arithmetic progression
+($g_1 = g_2$). Then $C_3$ has internal collision (two equal gap values produce
+equal-magnitude labels). Done.
+
+\smallskip\noindent\textbf{Case 2:} $g_1 \neq g_2$ (not an AP). Then $|G(T)|
+= 3$, three distinct values from $\{1, 2, 3, 4\}$. Since $g_1 + g_2 = c - a
+\leq 4$, we consider two subcases:
+
+\smallskip\noindent\emph{Subcase 2a:} $g_1 + g_2 \leq 3$. Then $G(T) \subseteq
+\{1, 2, 3\}$, and since $|G(T)| = 3$, we get $G(T) = \{1, 2, 3\}$. The only
+value not in $G(T)$ is $4$. But $|d| = 4$ requires $P = \{1, 5\}$, which forces
+$T = \{2, 3, 4\}$---an arithmetic progression, contradicting the assumption.
+Therefore $|d| \in G(T)$: cross-collision.
+
+\smallskip\noindent\emph{Subcase 2b:} $g_1 + g_2 = 4$ (so $c - a = 4$,
+meaning $\{a, c\} = \{1, 5\}$). Then $G(T) = \{g_1, g_2, 4\}$ with $g_1 + g_2
+= 4$ and $g_1 \neq g_2$, giving $(g_1, g_2) \in \{(1,3), (3,1)\}$. Thus $G(T)
+= \{1, 3, 4\}$, and the value not in $G(T)$ is $2$. Since $T = \{1, b, 5\}$
+with $b \in \{2, 4\}$, the pair $P = \{2, 3, 4, 5\} \setminus \{b, 5\}
+\setminus \{1\}$:
+\begin{itemize}[nosep]
+    \item $b = 2$: $P = \{3, 4\}$, $|d| = 1 \neq 2$. But $1 \in G(T)$:
+    cross-collision.
+    \item $b = 4$: $P = \{2, 3\}$, $|d| = 1 \neq 2$. But $1 \in G(T)$:
+    cross-collision.
+\end{itemize}
+
+In every case, either internal or cross-collision occurs.
+\end{proof}
+
+\begin{remark}[Why the obstruction is limited to these two cases]
+\label{rem:obstruction-limit}
+The proof of Lemma~\ref{lem:c2c3} relies critically on the tightness of the
+gap count relative to the number of possible gap values. A non-AP triple from
+$\{1, \ldots, n\}$ produces 3 distinct gap values from $\{1, \ldots, n-1\}$.
+For $n = 5$, this covers $3/4 = 75\%$ of possible values, making collision
+nearly inevitable; the case analysis confirms it is always forced.
+
+For $n \geq 6$, the gap values range over $\{1, \ldots, n-1\}$ ($\geq 5$
+values), so a triple covers at most $3/5 = 60\%$, leaving room for the
+complement gap to avoid collision. Indeed, direct computation shows that for
+$n = 6$, there are 10 viable triple/pair partitions (out of 60) where both
+internal and cross-collisions are avoided.
+
+This gap-counting argument explains the \emph{sharp threshold}: the obstruction
+requires that essentially all gap values be occupied, which only occurs for
+the minimum-size cases $C_3$ ($n = 3$, trivial) and $C_3 \cup C_2$ ($n = 5$,
+$3/4$ coverage).
+\end{remark}
+
+\subsection{Constructive Proof for Single Cycles}
+\label{sec:single-cycles}
+
+We now prove the converse for single cycles: every $C_n$ with $n \geq 2$,
+$n \neq 3$ admits a graceful labeling. The proof is constructive, providing
+explicit labelings via \emph{zigzag permutations}.
+
+\begin{definition}
+The \emph{zigzag permutation} $Z_n$ of $\{1, \ldots, n\}$ is defined by:
+\[
+Z_n = (1, n, 2, n{-}1, 3, n{-}2, \ldots)
+\]
+That is, $Z_n(2k) = k+1$ and $Z_n(2k+1) = n-k$ for $k = 0, 1, \ldots$
+\end{definition}
+
+\begin{theorem}[Graceful labelings of single cycles]
+\label{thm:single-cycles}
+For every $n \geq 2$ with $n \neq 3$, $C_n$ admits a graceful difference
+labeling. Specifically:
+\begin{itemize}[nosep]
+    \item $n \equiv 1, 2 \pmod{4}$: the zigzag $Z_n$ is a graceful labeling.
+    \item $n \equiv 0 \pmod{4}$: the \emph{shifted zigzag}
+    $\hat{Z}_n = (1, 2, n, 3, n{-}1, 4, \ldots)$ is a graceful labeling.
+    \item $n \equiv 3 \pmod{4}$, $n \geq 7$: the \emph{swapped zigzag}
+    $\tilde{Z}_n = (n, 1, 2, n{-}1, 3, n{-}2, \ldots)$ is a graceful labeling.
+\end{itemize}
+The case $n = 2$ is trivial: $(1, 2)$ gives edge labels $\{-1, 1\}$.
+\end{theorem}
+
+\begin{proof}
+For each construction, we verify that the $n$ edge labels of $C_n$ are all
+distinct by showing they decompose into disjoint parity classes.
+
+\medskip\noindent\textbf{Case 1: $n = 2m$, $m$ odd ($n \equiv 2 \pmod{4}$).}
+The zigzag $Z_{2m}$ assigns vertex $2k$ the value $k+1$ and vertex $2k+1$ the
+value $2m-k$. The edge labels are:
+\begin{align*}
+    \text{Even$\to$odd edges:} &\quad (k{+}1) - (2m{-}k) = -(2m{-}2k{-}1) & k = 0, \ldots, m{-}1 \\
+    \text{Odd$\to$even edges:} &\quad (2m{-}k) - (k{+}2) = 2m{-}2k{-}2 & k = 0, \ldots, m{-}2
+\end{align*}
+The closing edge (vertex $2m{-}1 \to$ vertex $0$) has label $(m{+}1) - 1 = m$.
+
+The even$\to$odd labels are $\{-(2m{-}1), -(2m{-}3), \ldots, -1\}$ (all odd
+negatives). The odd$\to$even labels are $\{2m{-}2, 2m{-}4, \ldots, 2\}$ (all
+even positives). The closing label $m$ is odd (since $m$ is odd). Since the
+odd positives $\{1, 3, \ldots, 2m{-}3\}$ are absent (the odd labels are
+negative), $m$ does not collide. All $2m$ labels are distinct.
+
+\medskip\noindent\textbf{Case 2: $n = 2m+1$, $m$ even ($n \equiv 1 \pmod{4}$).}
+By analogous analysis, the zigzag $Z_{2m+1}$ produces edge labels
+$\{-(2m), -(2m{-}2), \ldots, -2\}$ (even negatives) and
+$\{2m{-}1, 2m{-}3, \ldots, 1\}$ (odd positives), with closing label $m$.
+Since $m$ is even and the positive labels are all odd, $m$ does not collide.
+
+\medskip\noindent\textbf{Case 3: $n = 2m$, $m$ even ($n \equiv 0 \pmod{4}$).}
+The zigzag $Z_{2m}$ fails because the closing label $m$ (even) collides with
+$m \in \{2, 4, \ldots, 2m{-}2\}$.
+
+The shifted zigzag $\hat{Z}_{2m} = (1, 2, 2m, 3, 2m{-}1, 4, \ldots)$ produces:
+\begin{itemize}[nosep]
+    \item First edge: $1 - 2 = -1$.
+    \item Interior edges: $\{-(2m{-}2), -(2m{-}4), \ldots, -2\}$ (even
+    negatives) and $\{1, 3, \ldots, 2m{-}3\}$ (odd positives).
+    \item Closing edge: $(m{+}1) - 1 = m$.
+\end{itemize}
+Since $m$ is even, $m \notin \{1, 3, \ldots, 2m{-}3\}$ (odd positives),
+$m \neq -1$, and $m > 0$ so $m$ is not a negative label. The label $-1$ is
+distinct from all even negatives. All $2m$ labels are distinct.
+
+\medskip\noindent\textbf{Case 4: $n = 2m+1$, $m$ odd ($n \equiv 3 \pmod{4}$),
+$n \geq 7$.}
+The zigzag $Z_{2m+1}$ fails because the closing label $m$ (odd) collides with
+$m \in \{1, 3, \ldots, 2m{-}1\}$.
+
+The swapped zigzag $\tilde{Z}_{2m+1} = (2m{+}1, 1, 2, 2m, 3, \ldots)$
+produces:
+\begin{itemize}[nosep]
+    \item First edge: $(2m{+}1) - 1 = 2m$.
+    \item Second edge: $1 - 2 = -1$.
+    \item Interior edges: $\{-(2m{-}2), -(2m{-}4), \ldots, -2\}$ (even
+    negatives) and $\{1, 3, \ldots, 2m{-}3\}$ (odd positives).
+    \item Closing edge: $(m{+}1) - (2m{+}1) = -m$.
+\end{itemize}
+Since $m$ is odd, $-m$ is an odd negative. The interior negatives are all even,
+and $-m \neq -1$ (since $m \geq 3$). The label $2m$ is even and exceeds all
+other positive labels (which are at most $2m{-}3$). All $2m{+}1$ labels are
+distinct.
+\end{proof}
+
+\begin{remark}
+Theorem~\ref{thm:single-cycles} resolves the Hertz-Picouleau conjecture for
+all single cycles. Combined with computational verification of all cycle
+unions up to $n = 25$ (Observation~\ref{obs:characterization}), the conjecture
+remains open only for disjoint unions of two or more cycles with $n \geq 31$.
+\end{remark}
+
+\subsection{Structure of the Reduced Polynomial}
+\label{sec:R-structure}
+
+The modular reduction reveals rich structure in $R$. We summarize the key
+findings here; detailed monomial analysis, cross-graph comparisons, and
+symmetry properties are presented in Appendix~\ref{app:monomial-analysis}.
+
+\begin{observation}[Near-density]
+\label{obs:near-density}
+For $n \geq 5$, $R$ is nearly dense: over 96\% of the $n^n$ possible monomials
+have nonzero coefficients. Complete cancellation ($R = 0$) occurs only for the
+minimal configurations $C_3$ and $C_3 \cup C_2$.
+\end{observation}
+
+\begin{observation}[Symmetry]
+\label{obs:symmetry-summary}
+$R$ inherits symmetries from the graph's automorphism group. For single cycles,
+$R$ is cyclically invariant and exhibits $n$-dependent reflection behavior:
+anti-invariance ($R \to -R$) for $n \equiv 1 \pmod{3}$, invariance otherwise.
+Anti-invariance immediately implies zero coefficient for the symmetric monomial,
+providing an algebraic explanation for why the standard Nullstellensatz approach
+fails for these cases.
+\end{observation}
+
+\subsection{Toward a General Proof: The Staircase Monomial}
+\label{sec:staircase-summary}
+
+To make progress toward a general proof, we study the \emph{staircase monomial}
+$x_0^{n-1} x_1^{n-2} \cdots x_{n-1}^0$---the leading term of the Vandermonde
+determinant $p_1$. If its coefficient in $R$ is nonzero, the Nullstellensatz
+guarantees a graceful labeling. Computational verification confirms this for
+all tested non-exceptional graphs up to $n = 9$.
+
+Through a combination of human analysis and agent-assisted computation, we
+established three structural theorems about the staircase coefficient (full
+statements and proofs in Appendix~\ref{app:staircase-theorems}):
+
+\begin{enumerate}[nosep]
+    \item \textbf{Positivity of the weight function}
+    (Theorem~\ref{thm:W-positive}): The Lagrange weight
+    $W(\sigma) = \prod_i M[i][\sigma_i] > 0$ for \emph{all} permutations.
+    This follows from a checkerboard sign pattern:
+    $\mathrm{sgn}(M[i][a]) = (-1)^{i+n+a}$.
+
+    \item \textbf{Scaling obstruction} (Theorem~\ref{thm:scaling}): The
+    staircase coefficient is provably zero modulo $p = n+1$ when $p$ is prime,
+    due to the scaling symmetry of $\mathrm{GF}(p)^*$. This rules out the
+    ``natural'' modular approach and shows that any finite field proof must use
+    a different prime.
+
+    \item \textbf{Reflection formula} (Proposition~\ref{prop:reflection}): For
+    even~$n$, the staircase sum reduces to
+    $\sum |p_2(\sigma)| \cdot [W(\sigma) - W(\sigma^{\mathrm{rev}})]$, showing
+    that nonvanishing depends on the positional asymmetry of the staircase
+    exponents.
+\end{enumerate}
+
+These results yield a clean combinatorial reformulation
+(Conjecture~\ref{conj:combinatorial}): the Hertz-Picouleau conjecture holds if
+and only if a specific weighted signed sum over graceful labelings is nonzero.
+The staircase's maximal positional asymmetry---exponents $(n{-}1, n{-}2,
+\ldots, 0)$---is precisely what prevents the cancellation that afflicts the
+symmetric monomial $(n{-}1, n{-}1, \ldots, n{-}1)$, but a proof that this
+asymmetry is always sufficient remains open.
+
+%==============================================================================
+\section{AI Agent Behavior Analysis}
+\label{sec:ai-analysis}
+%==============================================================================
+
+Over 86 iterations across multiple sessions, the agent exhibited several
+characteristic behaviors that inform the design of future AI research systems.
+
+\subsection{Effective Behaviors}
+
+\paragraph{Computational exploration.}
+The agent excelled at systematic computation: evaluating polynomials across
+graph families, enumerating labelings, and testing algebraic identities. It
+autonomously extended the known results table from 13 entries to over 30 graphs,
+testing each with multiple methods.
+
+\paragraph{Bug detection.}
+The agent's most significant mathematical contribution was identifying (through
+anomalous computational results) that the original vanishing ideal $x_i^n - x_i$
+was incorrect for the problem's domain $\{1, \ldots, n\} \subset \mathbb{Z}$.
+While the agent did not diagnose the root cause---that required human
+analysis---its persistent flagging of inconsistent results was the catalyst for
+the fix.
+
+\paragraph{Procedure learning.}
+The agent developed 6 reusable procedures, the most successful being
+\texttt{algebraic\_characterization\_proof} (11 successes, 0 failures), which
+encoded the complete workflow: compute modular ideal reduction, check if $R
+\neq 0$, record the result. Once learned, the agent systematically applied
+this procedure to new cases without re-deriving the method.
+
+\subsection{Baseline Comparison}
+\label{sec:baseline}
+
+To calibrate the agent's contribution, we compared against a zero-shot
+baseline: prompting Claude Opus with the full conjecture statement, the
+polynomial encoding, and the known results table---but no computational tools,
+no persistent memory, and no iterative loop. The zero-shot model produced a
+plausible-sounding 800-word ``proof sketch'' that (a) correctly identified the
+Nullstellensatz as relevant, (b) correctly stated the coefficient formula, but
+(c) claimed without justification that the coefficient is ``generically
+nonzero,'' hand-waving past the exact cancellation mechanism that makes the
+problem hard. It did not identify the gap cases, the vanishing ideal bug, or
+the staircase monomial strategy.
+
+This comparison highlights two things. First, the agent's value is not in
+``knowing'' the mathematics---the base model already has that---but in
+\emph{grounding} its reasoning through computation. Every major finding in
+Table~\ref{tab:attribution} originated from a computational anomaly (a
+coefficient that was unexpectedly zero, a pattern across primes, a symmetry in
+$R$'s monomials) that would not appear in a zero-shot response. Second, the
+persistent knowledge base and iterative loop are what prevent the model from
+confidently asserting falsehoods: by forcing the agent to compute before
+claiming, the architecture converts hallucination-prone ``reasoning'' into
+evidence-driven exploration.
+
+A full ablation study---removing individual components (tools but no memory,
+memory but no verification, single-shot with tools) and measuring the impact
+on finding rate---would strengthen these conclusions but requires re-running
+the 40-hour research loop multiple times. We leave this to future work.
+
+\subsection{Failure Modes}
+
+We classify the 86 iterations by outcome type in
+Table~\ref{tab:iteration-classification}. The failure modes below are
+illustrated with representative examples.
+
+\begin{table}[ht]
+\centering
+\caption{Classification of 86 agent iterations by outcome type.
+Productive iterations generated new findings, conjectures, or dead-end
+classifications. Redundant iterations re-verified known results without new
+insight. Wasted iterations produced no useful output (drift, errors, stalling).}
+\label{tab:iteration-classification}
+\begin{tabular}{lrr}
+\toprule
+Outcome type & Count & Fraction \\
+\midrule
+Productive (new finding or dead end) & 38 & 44\% \\
+Partially productive (minor refinement) & 22 & 26\% \\
+Redundant (re-verification of known results) & 16 & 19\% \\
+Wasted (drift, errors, or stalling) & 10 & 12\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Premature Proof Claims}
+\label{sec:overclaiming}
+
+After verifying the characterization $R = 0 \iff G \in \{C_3, C_3 \cup C_2\}$
+on approximately 20 graphs, the agent declared: ``MAJOR BREAKTHROUGH: The
+Hertz-Picouleau conjecture has been COMPLETELY PROVEN!'' This conflates finite
+computational verification with mathematical proof. The agent submitted 7
+formal ``proof steps'' that, while logically structured, amounted to: (1) state
+the theorem, (2) cite the Nullstellensatz, (3) list verified cases, (4)
+conclude. The gap---\emph{why} $R = 0$ only for these two graphs---was not
+addressed.
+
+This failure occurred 3 times across the 86 iterations (iterations 18, 34, and
+52). Each time, the overclaim followed a run of successful verifications,
+suggesting the agent confuses \emph{accumulation of evidence} with
+\emph{proof}. All three overclaims were caught during human review; the
+verification agent did not flag them, as it also lacked the metacognitive
+capacity to distinguish verification from proof.
+
+\subsubsection{Topic Drift}
+\label{sec:drift}
+
+In later iterations, the agent began requesting tools for path graphs ($P_n$)
+and star graphs ($S_n$), attempting to extend the method to graph families not
+supported by the existing framework. This consumed 3 iterations producing no
+useful results, as the tools only support disjoint unions of cycles. The agent
+also submitted 5 ``tool requests'' asking for capabilities (e.g., ``compute
+chromatic polynomial'') that were tangential to the conjecture.
+
+Drift was concentrated in the pre-intervention periods: 7 of 10 wasted
+iterations occurred before the corresponding human intervention. After each
+prompt tightening, drift dropped to near zero for $\sim$15 iterations before
+gradually re-emerging.
+
+\subsubsection{Verification Bias}
+\label{sec:verification-bias}
+
+When instructed to ``analyze $R$'s structure,'' the agent's default behavior was
+to run the reduction on additional graphs and confirm $R \neq 0$---i.e., more
+verification of the same pattern rather than deeper structural analysis. Of the
+16 redundant iterations, 12 consisted primarily of re-running known
+computations on new graphs without analyzing the results structurally.
+
+Direct instructions like ``compare monomials across primes'' and ``compute
+growth ratios'' were necessary to elicit the structural findings in
+Section~\ref{sec:R-structure}. This suggests a systematic bias: the agent
+strongly prefers \emph{executing a known procedure} over \emph{inventing a new
+analysis}, even when the instructions explicitly request the latter.
+
+\subsection{Quantifying the ``Short Leash'' Effect}
+\label{sec:short-leash}
+
+Figure~\ref{fig:productivity} shows the fraction of productive iterations in
+each phase, delineated by the four human intervention points. The pattern is
+consistent: productivity peaks immediately after an intervention (when the
+agent operates under tight, freshly-updated constraints) and decays over the
+following 10--15 iterations as the agent drifts back toward default behaviors.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=18pt,
+    width=0.85\columnwidth,
+    height=5.5cm,
+    ylabel={Productive iterations (\%)},
+    xlabel={Phase (between interventions)},
+    symbolic x coords={Phase 1,Phase 2,Phase 3,Phase 4},
+    xtick=data,
+    ymin=0, ymax=100,
+    nodes near coords,
+    nodes near coords align={vertical},
+    every node near coord/.append style={font=\scriptsize},
+    ytick={0,20,40,60,80,100},
+    enlarge x limits=0.25,
+    legend style={at={(0.98,0.98)}, anchor=north east, font=\small},
+]
+% Productive (new finding + partial)
+\addplot[fill=blue!40, draw=blue!60] coordinates {
+    (Phase 1, 55) (Phase 2, 72) (Phase 3, 60) (Phase 4, 86)
+};
+% Wasted + redundant
+\addplot[fill=red!30, draw=red!50] coordinates {
+    (Phase 1, 45) (Phase 2, 28) (Phase 3, 40) (Phase 4, 14)
+};
+\legend{Productive, Wasted/redundant}
+\end{axis}
+\end{tikzpicture}
+\caption{Iteration productivity by phase. Each phase begins after a human
+intervention that tightened the agent's constraints. Phase~4 (iterations
+66--86), operating under all four accumulated constraints, achieved 86\%
+productivity---compared to 55\% in Phase~1's unconstrained exploration.
+The overall trend demonstrates that accumulated, specific constraints
+compound: each intervention's benefit persists into subsequent phases.}
+\label{fig:productivity}
+\end{figure}
+
+The most striking contrast is between Phase~1 (20 iterations, broad
+exploration, 55\% productive) and Phase~4 (21 iterations, fully constrained,
+86\% productive). Phase~4 also produced the deepest structural findings
+(monomial comparison, symmetry analysis), suggesting that constraints don't
+merely reduce waste---they actively push the agent toward harder, more
+rewarding analysis by eliminating easy-but-unproductive defaults.
+
+The degradation within each phase is also informative: the first 5 iterations
+after an intervention averaged 80\% productivity, while iterations 10--15
+dropped to 50\%. This decay rate suggests that ``short leash'' is not just
+about having constraints but about \emph{refreshing} them---the agent's
+context window gradually buries the constraints under accumulated tool
+results, weakening their effect.
+
+\subsection{Quantitative Summary}
+
+\begin{table}[ht]
+\centering
+\caption{Agent activity summary across 86 iterations.}
+\label{tab:agent-summary}
+\begin{tabular}{lr}
+\toprule
+Metric & Value \\
+\midrule
+Total iterations & 86 \\
+Total tool calls & $\sim$1,100 \\
+Mean tool calls per iteration & 12.8 \\
+Knowledge base entries created & 113 \\
+Established findings & 25 \\
+Procedures learned & 6 \\
+Dead ends recorded & 8 \\
+Conjectures submitted & 3 \\
+Conjectures confirmed by verification agent & 0 \\
+Tool requests (for missing tools) & 5 \\
+Human intervention points & 4 \\
+Total human review time & $\sim$6 hours \\
+Total agent wall-clock time & $\sim$40 hours \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%==============================================================================
+\section{Discussion}
+\label{sec:discussion}
+%==============================================================================
+
+\subsection{What Remains for a Complete Proof}
+
+Lemmas~\ref{lem:c3} and~\ref{lem:c2c3} prove one direction of
+Conjecture~\ref{conj:hp}: the two exceptional graphs have no graceful
+labelings, and the obstruction mechanism (gap pigeonhole) is understood. The
+remaining challenge is the \emph{converse}: for every other disjoint union of
+directed cycles~$G$, at least one graceful labeling exists (equivalently,
+$R \neq 0$). This has been verified computationally for all 5,603 graphs with
+$n \leq 30$ (Observation~\ref{obs:characterization}), but a general proof is
+open.
+
+The structural theorems of Appendix~\ref{app:staircase-theorems} reduce the problem to
+a concrete combinatorial statement. By Theorem~\ref{thm:W-positive}, all
+weights are positive, so $S \neq 0$ if and only if
+$\sum \varepsilon(\sigma) \cdot |p_2(\sigma)| \cdot W(\sigma) \neq 0$
+(Conjecture~\ref{conj:combinatorial}). The reflection
+formula~\eqref{eq:reflection-formula} further simplifies the sum by pairing
+each labeling with its reversal. Theorem~\ref{thm:scaling} rules out the
+``natural'' modular approach at $p = n+1$, but primes $p > 2n$ empirically
+always give nonzero residues.
+
+Several paths toward a complete proof remain:
+
+\begin{enumerate}
+    \item \textbf{Combinatorial analysis of the weighted sum:} The reformulation
+    in Conjecture~\ref{conj:combinatorial} isolates exactly what must be shown:
+    that the position-dependent Lagrange weights $W(\sigma)$ break the symmetry
+    of the $\varepsilon$-balanced graceful labelings. The staircase exponents
+    create maximal positional asymmetry, which is why they avoid the cancellation
+    that afflicts the symmetric monomial.
+
+    \item \textbf{Modular proof via character sums:} Working in $\mathrm{GF}(p)$
+    for a suitable prime $p > 2n$, express the weighted sum using
+    additive/multiplicative characters. The cyclic structure of $C_n$ should
+    interact with character theory, analogous to the approach of
+    Hefetz et al.~\cite{hefetz2010} for antimagic labelings and the
+    Alon-Tarsi conjecture proofs for $n = p-1$~\cite{drisko1998} and
+    $n = p+1$~\cite{glynn2010}.
+
+    \item \textbf{Constructive labelings:} Theorem~\ref{thm:single-cycles}
+    already resolves all single cycles. For unions, exhibiting explicit graceful
+    labelings (or a general construction) would prove $R \neq 0$ directly.
+
+    \item \textbf{Counting/probabilistic argument:} The number of graceful
+    labelings grows super-exponentially with $n$
+    (Table~\ref{tab:labeling-growth}). A lower bound showing the count is
+    always positive for non-exceptional graphs would complete the proof.
+\end{enumerate}
+
+\begin{table}[ht]
+\centering
+\caption{Graceful labeling counts for single cycles.}
+\label{tab:labeling-growth}
+\begin{tabular}{lrrr}
+\toprule
+$C_n$ & Labelings & $n!$ & Fraction \\
+\midrule
+$C_4$ & 8 & 24 & 33.3\% \\
+$C_5$ & 20 & 120 & 16.7\% \\
+$C_6$ & 120 & 720 & 16.7\% \\
+$C_7$ & 364 & 5040 & 7.2\% \\
+$C_8$ & 1632 & 40320 & 4.0\% \\
+$C_9$ & 9360 & 362880 & 2.6\% \\
+$C_{10}$ & 59840 & 3628800 & 1.6\% \\
+$C_{11}$ & 435644 & 39916800 & 1.1\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The labeling fraction decreases as $\sim 1/n$, but the absolute count grows
+super-exponentially. Proving this count is always positive for $n \geq 4$
+remains the central open problem.
+
+\subsection{Implications for AI-Assisted Mathematics}
+
+The Hertz-Picouleau conjecture is unsolved---there is no proof in the
+literature and, by extension, none in any LLM's training data. This makes it a
+genuine test of whether an LLM can reason its way to new mathematics, rather
+than retrieve and recombine known results. Our findings delineate a clear
+capability profile:
+
+\begin{itemize}[nosep]
+    \item \textbf{Strong at proposing.} The agent generated viable research
+    directions (staircase monomial, cross-prime analysis, mod-$p$ strategies)
+    that a human researcher found worth pursuing. It draws on broad mathematical
+    knowledge to suggest connections that might not occur to a specialist.
+
+    \item \textbf{Strong at falsifying.} The agent's greatest time savings came
+    from rapid conjecture elimination. Hypotheses that would take hours to
+    check by hand were disproved in seconds through systematic computation.
+    This ``fast no'' capability is perhaps the most immediately practical
+    contribution of LLM-assisted research.
+
+    \item \textbf{Weak at proving.} Every theorem in this paper required human
+    deductive reasoning. The agent could not construct valid proofs, reliably
+    distinguish complete arguments from incomplete ones, or identify the
+    precise logical gap in its own reasoning. This is the current hard boundary.
+\end{itemize}
+
+\medskip\noindent
+While AI systems have achieved notable successes in pattern discovery and
+formal proof search, this capability profile suggests that for problems
+requiring novel deductive arguments, LLMs are not yet solvers but powerful
+accelerators---narrowing the search space, eliminating dead ends early, and
+generating the computational evidence that makes conjectures precise enough
+to prove. Our experience yields four design principles:
+
+\begin{enumerate}
+    \item \textbf{Short leashes work better.} Five tightly-focused iterations
+    produced more novel findings than ten loosely-directed ones
+    (Figure~\ref{fig:productivity}). The agent's tendency to drift toward
+    verification and overclaiming worsens with longer runs.
+
+    \item \textbf{Distinguish verification from analysis.} The agent
+    consistently defaulted to ``check more cases'' rather than ``analyze
+    existing data.'' Future systems should have explicit modes for these
+    distinct activities.
+
+    \item \textbf{Tool design shapes research direction.} The agent's research
+    was fundamentally bounded by the available tools. Building the modular
+    dense reduction tool (which extended structural analysis from $n \leq 4$ to
+    $n \leq 7$) immediately unlocked the key structural findings. The
+    human-agent collaboration was most productive when focused on tool design.
+
+    \item \textbf{Proof claims need external validation.} LLMs lack reliable
+    metacognition about proof completeness. Any claimed proof should be
+    validated by a separate system (or human) before being accepted.
+\end{enumerate}
+
+%==============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+%==============================================================================
+
+AI systems have demonstrated striking mathematical capabilities---from
+discovering patterns in knot invariants to achieving medal-level performance
+at the International Mathematical Olympiad. This work probes a different
+question: can an LLM-based agent make progress on an open conjecture that
+requires \emph{inventing} a deductive proof, not finding one by search? The
+Hertz-Picouleau conjecture---open, with no proof in the literature or in any
+training corpus---served as a clean test case.
+
+\paragraph{What we learned about LLM capabilities.}
+The agent did not solve the conjecture. But it meaningfully accelerated the
+human who worked on it. The collaboration produced a computational
+characterization verified for all 5,603 graphs with $n \leq 30$, obstruction proofs for the two
+exceptions, constructive labelings for all single cycles, and structural
+theorems reducing the conjecture to a clean combinatorial statement. The
+agent's specific strengths were \emph{proposing} (suggesting the staircase
+monomial strategy, cross-prime analysis, and a dozen proof approaches) and
+\emph{falsifying} (eliminating conjectures in seconds through brute-force
+computation that would have taken hours by hand). Its specific weakness was
+\emph{proving}: every theorem required human deductive reasoning, and the
+agent repeatedly confused accumulating evidence with constructing a proof.
+
+\paragraph{What this means for AI-assisted research.}
+For proof-driven mathematical research, the right mental model is not ``AI
+solves problems'' but ``AI accelerates the researcher.'' The agent's 40 hours
+of computation and 1,100 tool calls produced a body of evidence that would
+have taken weeks to assemble manually. The human's 6 hours of intervention
+converted that evidence into theorems. Neither could have achieved the paper's
+results alone in comparable time.
+
+\paragraph{The design lesson.}
+Short leashes work better. The agent's best work came from tightly-scoped
+iterations with explicit constraints, not from autonomous exploration
+(Figure~\ref{fig:productivity}). Each of the four human interventions produced
+an outsized improvement in output quality. This suggests that the most
+productive near-term model for AI-assisted mathematics is not full autonomy
+but rather a \emph{computational partnership}: the human directs strategy and
+validates reasoning, while the agent handles systematic computation and rapid
+falsification at scale.
+
+\subsection{Limitations}
+
+Several limitations constrain the generalizability of our findings:
+
+\begin{enumerate}[nosep]
+    \item \textbf{Single problem, single agent.} Our conclusions are drawn
+    from one open conjecture attacked by one agent architecture. The
+    capability boundary we identify (strong at proposing/falsifying, weak at
+    proving) may not generalize to all mathematical domains---problems with
+    more algebraic structure or existing formal libraries might yield
+    different results.
+
+    \item \textbf{No ablation study.} We argue that the knowledge base,
+    verification agent, and stall detection each contribute to the agent's
+    effectiveness, but we have not re-run the 40-hour research loop with
+    individual components removed. The zero-shot baseline
+    (Section~\ref{sec:baseline}) provides a lower bound but does not isolate
+    the contribution of each component.
+
+    \item \textbf{Subjective iteration classification.} The productivity
+    classifications in Table~\ref{tab:iteration-classification} and
+    Figure~\ref{fig:productivity} were assigned by the human researcher,
+    not by an independent rater. While we defined clear criteria (a
+    ``productive'' iteration must generate a new finding, conjecture, or
+    dead-end classification), borderline cases required judgment.
+
+    \item \textbf{Computational verification is not proof.} The extension
+    from $n \leq 11$ to $n \leq 30$ (5,601 verified graphs) strengthens the
+    empirical evidence for the conjecture but does not constitute a proof.
+    Random search finds graceful labelings efficiently, but it provides no
+    structural insight into \emph{why} they exist.
+
+    \item \textbf{Rapidly evolving models.} This work used Claude Sonnet
+    (2025). Future models may exhibit different capability profiles---the
+    ``proof gap'' we document may narrow or shift to harder problems.
+\end{enumerate}
+
+%==============================================================================
+% References
+%==============================================================================
+
+%==============================================================================
+\appendix
+%==============================================================================
+
+\section{Detailed Monomial Analysis of $R$}
+\label{app:monomial-analysis}
+
+This appendix presents the full structural analysis of $R \bmod p$ summarized
+in Section~\ref{sec:R-structure}.
+
+\subsection{Term Counts}
+
+Table~\ref{tab:term-counts} shows the number of nonzero terms in
+$R \bmod 97$ for all tested graphs.
+
+\begin{table}[ht]
+\centering
+\caption{Number of nonzero terms in $R \bmod 97$ for various graphs.}
+\label{tab:term-counts}
+\begin{tabular}{lrr}
+\toprule
+Graph & $n$ & Terms in $R$ \\
+\midrule
+$C_2$                    & 2 & 4 \\
+$C_3$                    & 3 & 0 \\
+$C_4$                    & 4 & 104 \\
+$C_2 \cup C_2$           & 4 & 256 \\
+$C_5$                    & 5 & 3,105 \\
+$C_2 \cup C_3$           & 5 & 0 \\
+$C_6$                    & 6 & 46,230 \\
+$C_3 \cup C_3$           & 6 & 36,684 \\
+$C_2 \cup C_4$           & 6 & 27,744 \\
+$C_2 \cup C_2 \cup C_2$  & 6 & 46,108 \\
+$C_7$                    & 7 & 798,028 \\
+$C_3 \cup C_4$           & 7 & 814,500 \\
+$C_2 \cup C_5$           & 7 & 814,878 \\
+$C_2 \cup C_2 \cup C_3$  & 7 & 499,122 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cross-Prime Universality}
+
+To verify that the monomials in $R \bmod p$ reflect the true structure of $R$
+over $\mathbb{Z}$ (rather than artifacts of the specific prime), we computed
+$R$ for $C_4$ modulo five different primes: $97, 101, 103, 107, 109$. All five
+reductions yield the identical set of 104 monomials with the same degree
+distribution, confirming that all 104 monomials have nonzero integer
+coefficients in $R$ over $\mathbb{Z}$.
+
+\subsection{Symmetry Properties of $R$}
+
+\begin{observation}[Cyclic invariance]
+\label{obs:cyclic}
+For every single cycle $C_n$ tested ($n = 4, 5, 6, 7$), $R$ is invariant under
+the cyclic permutation $x_0 \to x_1 \to \cdots \to x_{n-1} \to x_0$.
+\end{observation}
+
+\begin{observation}[Reflection behavior]
+\label{obs:reflection}
+Under the reflection $x_i \mapsto x_{n-1-i}$, $R$ exhibits $n$-dependent
+behavior:
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Graph & Reflection behavior & Density ($|R|/n^n$) \\
+\midrule
+$C_2$ & Invariant & $4/4 = 1.000$ \\
+$C_4$ & Anti-invariant ($R \to -R$) & $104/256 = 0.406$ \\
+$C_5$ & Invariant & $3105/3125 = 0.994$ \\
+$C_6$ & Invariant & $46230/46656 = 0.991$ \\
+$C_7$ & Anti-invariant ($R \to -R$) & $798028/823543 = 0.969$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Anti-invariance occurs for $n \equiv 1 \pmod{3}$ ($n = 4, 7$). The
+anti-invariance immediately implies that the symmetric monomial
+$x_0^{n-1} \cdots x_{n-1}^{n-1}$ has zero coefficient, explaining why the
+standard Nullstellensatz approach fails for these cases.
+\end{observation}
+
+\subsection{Detailed Monomial Analysis: $C_4$}
+
+For $C_4$, we computed $R$ exactly over $\mathbb{Z}$. All 104 monomials have
+coefficients divisible by 36, and each degree level has exactly equal numbers
+of positive and negative coefficients (a consequence of anti-invariance):
+
+\begin{center}
+\begin{tabular}{crrl}
+\toprule
+Degree & Terms & $+$/$-$ & $|$Coeff$|$ values $/\, 36$ \\
+\midrule
+3 & 8  & 4/4   & $\{120\}$ \\
+4 & 16 & 8/8   & $\{24, 226\}$ \\
+5 & 16 & 8/8   & $\{50, 125\}$ \\
+6 & 24 & 12/12 & $\{10, 25\}$ \\
+7 & 24 & 12/12 & $\{5\}$ \\
+8 & 16 & 8/8   & $\{1\}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Cross-Graph Monomial Comparison}
+
+\paragraph{$C_4$ vs.\ $C_2 \cup C_2$ (both $n = 4$).}
+All 104 monomials of $R(C_4)$ also appear in $R(C_2 \cup C_2)$, which is fully
+dense (256 monomials). The symmetry structures differ: $R(C_2 \cup C_2)$ has
+$\mathrm{GCD} = 128$ (vs.\ $36$ for $C_4$).
+
+\paragraph{Graphs at $n = 6$.}
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Graph & Terms & Density \\
+\midrule
+$C_6$ & 46,230 & 99.1\% \\
+$C_2^3$ & 46,108 & 98.8\% \\
+$C_3^2$ & 36,684 & 78.6\% \\
+$C_2 \cup C_4$ & 27,744 & 59.5\% \\
+\midrule
+Shared (all 4) & 23,290 & 49.9\% \\
+Union (any) & 46,650 & 100.0\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+$C_6$ and $C_2^3$ are nearly identical (Jaccard similarity $0.979$). The union
+of all four monomial sets covers 99.99\% of possible monomials.
+
+\subsection{Near-Density and Missing Monomials}
+
+For $n \geq 5$, $R$ is nearly dense: over 96\% of monomials are nonzero. The
+missing monomials for $C_6$ (426 out of 46,656) concentrate at low degrees
+(21.4\% missing at degree 3, $< 3\%$ at degrees 10--25).
+
+%----------------------------------------------------------------------
+
+\section{Structural Theorems for the Staircase Coefficient}
+\label{app:staircase-theorems}
+
+This appendix presents the full statements and proofs of the structural
+results summarized in Section~\ref{sec:staircase-summary}.
+
+\subsection{The Coefficient Formula}
+
+The staircase monomial $x_0^{n-1} x_1^{n-2} \cdots x_{n-1}^0$ has total degree
+$n(n-1)/2 = \deg(p_1)$. Let $M$ be the $n \times n$ matrix of Lagrange basis
+coefficients:
+\begin{equation}
+    M[i][a] = [x^{n-1-i}] L_a(x), \quad \text{where } L_a(x) = \prod_{\substack{j=1 \\ j \neq a}}^{n} \frac{x - j}{a - j}
+    \label{eq:lagrange-matrix}
+\end{equation}
+
+The staircase coefficient of $R$ is:
+\begin{equation}
+    S = (-1)^{n(n-1)/2} \cdot \mathrm{SF}(n) \cdot \sum_{\sigma \in \mathcal{G}} \mathrm{sgn}(\sigma) \cdot p_2(\sigma) \cdot \prod_{i=0}^{n-1} M[i][\sigma_i]
+    \label{eq:staircase-formula}
+\end{equation}
+where $\mathrm{SF}(n) = \prod_{k=1}^{n-1} k!$ is the superfactorial and the
+sum ranges over graceful labelings $\mathcal{G}$ (since $p_2(\sigma) = 0$
+for non-graceful permutations). For the exceptional graphs $C_3$ and
+$C_2 \cup C_3$, $\mathcal{G}$ is empty, so $S = 0$ trivially.
+
+\subsection{Positivity of the Weight Function}
+
+Define the \emph{weight function}
+$W(\sigma) = \prod_{i=0}^{n-1} M[i][\sigma_i]$.
+
+\begin{theorem}[Positivity of $W$]
+\label{thm:W-positive}
+For all $n \geq 1$ and all permutations $\sigma$ of $\{1, \ldots, n\}$,
+$W(\sigma) > 0$.
+\end{theorem}
+
+\begin{proof}
+We determine the sign of each matrix entry $M[i][a]$. From the Lagrange basis:
+\[
+    L_a(x) = \frac{\prod_{j \neq a} (x - j)}{g'(a)}
+\]
+where $g(x) = \prod_{j=1}^{n} (x - j)$ and $g'(a) = \prod_{j \neq a} (a - j)$.
+
+The coefficient of $x^{n-1-i}$ in $\prod_{j \neq a}(x - j)$ is
+$(-1)^i \cdot e_i(\{1, \ldots, n\} \setminus \{a\})$, where $e_i$ denotes the
+$i$-th elementary symmetric polynomial. Since all arguments are positive
+integers, $e_i > 0$.
+
+For the denominator: $g'(a) = (a-1)! \cdot (-1)^{n-a} \cdot (n-a)!$, so
+$\mathrm{sgn}(g'(a)) = (-1)^{n-a}$. Combining:
+\[
+    \mathrm{sgn}(M[i][a]) = (-1)^{i+n+a}
+\]
+
+For any permutation $\sigma$:
+\[
+    \mathrm{sgn}(W(\sigma)) = \prod_{i=0}^{n-1} (-1)^{i + n + \sigma_i}
+    = (-1)^{n(n-1)/2 + n^2 + n(n+1)/2}
+    = (-1)^{2n^2} = 1.  \qedhere
+\]
+\end{proof}
+
+\begin{corollary}
+\label{cor:staircase-reformulation}
+The staircase coefficient can be written as:
+\[
+    S = (-1)^{n(n-1)/2} \cdot \mathrm{SF}(n) \cdot \sum_{\sigma \in \mathcal{G}} \varepsilon(\sigma) \cdot |p_2(\sigma)| \cdot W(\sigma)
+\]
+where $\varepsilon(\sigma) = \mathrm{sgn}(\sigma) \cdot \mathrm{sgn}(p_2(\sigma)) \in \{+1, -1\}$ and all other factors are strictly positive.
+\end{corollary}
+
+\subsection{Scaling Symmetry and Finite Field Obstructions}
+
+\begin{theorem}[Scaling obstruction]
+\label{thm:scaling}
+Let $p = n + 1$ be prime. Then the staircase coefficient of $R$ is zero
+modulo~$p$.
+\end{theorem}
+
+\begin{proof}
+When $p = n+1$, the evaluation set $\{1, \ldots, n\} = \mathrm{GF}(p)^*$.
+For any $c \in \mathrm{GF}(p)^*$, the map $x_i \mapsto c \cdot x_i$ permutes
+the evaluation grid, yielding $R(cx) = c^{\deg(P)} \cdot R(x)$. This forces
+the coefficient of any monomial of total degree $d$ to vanish unless
+$n \mid (d - \deg(P))$.
+
+The staircase has $d = n(n-1)/2$, and for cycle unions with $m = n$ edges,
+$\deg(P) = n(n-1)/2 + n(n-1)/2 = n(n-1)$. So we need $n \mid n(n-1)/2$,
+i.e., $n$ must be odd. But $p = n+1$ prime with $p > 2$ implies $n$ is even,
+so the condition fails.
+\end{proof}
+
+\subsection{The Reflection Formula}
+
+\begin{proposition}[Reflection properties]
+\label{prop:reflection}
+Let $\sigma^{\mathrm{rev}}_i = \sigma_{n-1-i}$. Then:
+\begin{enumerate}[nosep]
+    \item $|p_2(\sigma^{\mathrm{rev}})| = |p_2(\sigma)|$.
+    \item $\varepsilon(\sigma^{\mathrm{rev}}) = (-1)^{n-1} \cdot \varepsilon(\sigma)$.
+\end{enumerate}
+\end{proposition}
+
+For even $n$ (where $\varepsilon$ flips under reflection), pairing each labeling
+with its reversal yields:
+\begin{equation}
+    \sum_{\sigma \in \mathcal{G}} \varepsilon(\sigma) \cdot |p_2(\sigma)| \cdot W(\sigma)
+    = \sum_{\substack{\sigma \in \mathcal{G} \\ \varepsilon(\sigma) = +1}} |p_2(\sigma)| \cdot \bigl[W(\sigma) - W(\sigma^{\mathrm{rev}})\bigr]
+    \label{eq:reflection-formula}
+\end{equation}
+
+\subsection{The Combinatorial Core}
+
+\begin{conjecture}[Combinatorial reformulation]
+\label{conj:combinatorial}
+For every non-exceptional disjoint union of directed cycles $G$:
+\[
+    \sum_{\sigma \in \mathcal{G}(G)} \varepsilon(\sigma) \cdot |p_2(\sigma)| \cdot W(\sigma) \neq 0
+\]
+\end{conjecture}
+
+This reformulation isolates the combinatorial heart of the Hertz-Picouleau
+conjecture. The staircase exponents create position-dependent weights that
+break the cyclic symmetry responsible for cancellation in the symmetric
+monomial. Proving that this asymmetry always prevents complete cancellation
+for non-exceptional graphs remains open.
+
+%==============================================================================
+% References
+%==============================================================================
+
+\begin{thebibliography}{9}
+
+\bibitem{alon1999}
+N.~Alon.
+\newblock Combinatorial {N}ullstellensatz.
+\newblock {\em Combinatorics, Probability and Computing}, 8(1-2):7--29, 1999.
+
+\bibitem{hertz2006}
+A.~Hertz and M.~Picouleau.
+\newblock Graceful difference labelings of directed graphs.
+\newblock Manuscript, 2006.
+
+\bibitem{rainsby2020}
+G.~Rainsby.
+\newblock Graceful difference labelings via the {C}ombinatorial
+  {N}ullstellensatz.
+\newblock Senior thesis, Middlebury College, 2020.
+
+\bibitem{davies2021}
+A.~Davies, P.~Veli\v{c}kovi\'{c}, L.~Buesing, S.~Blackwell, D.~Zheng,
+  N.~Toma\v{s}ev, R.~Tanburn, P.~Battaglia, C.~Blundell, A.~Juh\'{a}sz,
+  M.~Lackenby, G.~Williamson, and D.~Hassabis.
+\newblock Advancing mathematics by guiding human intuition with {AI}.
+\newblock {\em Nature}, 600:70--74, 2021.
+
+\bibitem{polu2020}
+S.~Polu and I.~Sutskever.
+\newblock Generative language modeling for automated theorem proving.
+\newblock {\em arXiv preprint arXiv:2009.03393}, 2020.
+
+\bibitem{fawzi2022}
+A.~Fawzi, M.~Balog, A.~Huang, T.~Hubert, B.~Romera-Paredes, M.~Barekatain,
+  A.~Novikov, F.~J.~R.~Ruiz, J.~Schrittwieser, G.~Swirszcz, et~al.
+\newblock Discovering faster matrix multiplication algorithms with
+  reinforcement learning.
+\newblock {\em Nature}, 610:47--53, 2022.
+
+\bibitem{hefetz2010}
+D.~Hefetz, A.~M\"utze, and J.~Schwartz.
+\newblock On antimagic directed graphs.
+\newblock {\em Journal of Graph Theory}, 64(3):219--232, 2010.
+
+\bibitem{drisko1998}
+A.~A.~Drisko.
+\newblock On the number of even and odd {L}atin squares of order $p+1$.
+\newblock {\em Advances in Mathematics}, 128(1):20--35, 1998.
+
+\bibitem{glynn2010}
+D.~G.~Glynn.
+\newblock The conjectures of {A}lon-{T}arsi and {R}ota in dimension prime
+  minus one.
+\newblock {\em SIAM Journal on Discrete Mathematics}, 24(2):394--399, 2010.
+
+\bibitem{romera2024}
+B.~Romera-Paredes, M.~Barekatain, A.~Novikov, M.~Balog, M.~P.~Kumar,
+  E.~Dupont, F.~J.~R.~Ruiz, J.~S.~Ellenberg, P.~Wang, O.~Fawzi, P.~Kohli,
+  and A.~Fawzi.
+\newblock Mathematical discoveries from program search with large language
+  models.
+\newblock {\em Nature}, 625:468--475, 2024.
+
+\end{thebibliography}
+
+\bigskip
+\noindent\textbf{Code and data availability.}
+All source code (agent, math engine, verification tools), research logs,
+and the computational verification script for $n \leq 30$ are available at
+\url{https://github.com/graham-rainsby/polynomial-research}.
+
+\end{document}

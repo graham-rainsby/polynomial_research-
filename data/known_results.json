@@ -1,0 +1,20 @@
+{
+  "description": "Known coefficient values from Graham Rainsby's 2020 Middlebury thesis",
+  "notes": "Coefficient of monomial M = x1^(n-1) * x2^(n-1) * ... * xn^(n-1) in P = p1 * p2",
+  "results": [
+    {"graph": "C2", "n_vertices": 2, "coefficient": 4, "nonzero": true},
+    {"graph": "C3", "n_vertices": 3, "coefficient": 0, "nonzero": false},
+    {"graph": "C4", "n_vertices": 4, "coefficient": 0, "nonzero": false},
+    {"graph": "C2+C2", "n_vertices": 4, "coefficient": 512, "nonzero": true},
+    {"graph": "C5", "n_vertices": 5, "coefficient": -3500, "nonzero": true},
+    {"graph": "C2+C3", "n_vertices": 5, "coefficient": 0, "nonzero": false},
+    {"graph": "C6", "n_vertices": 6, "coefficient": -70560, "nonzero": true},
+    {"graph": "C3+C3", "n_vertices": 6, "coefficient": 0, "nonzero": false},
+    {"graph": "C2+C2+C2", "n_vertices": 6, "coefficient": 1615104, "nonzero": true},
+    {"graph": "C2+C4", "n_vertices": 6, "coefficient": 0, "nonzero": false},
+    {"graph": "C3+C4", "n_vertices": 7, "coefficient": 6590304, "nonzero": true},
+    {"graph": "C2+C2+C3", "n_vertices": 7, "coefficient": 0, "nonzero": false},
+    {"graph": "C2+C5", "n_vertices": 7, "coefficient": 13465200, "nonzero": true},
+    {"graph": "C7", "n_vertices": 7, "coefficient": 0, "nonzero": false}
+  ]
+}
